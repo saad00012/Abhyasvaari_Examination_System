@@ -44,7 +44,7 @@ export default function OpenGraphImage() {
             </svg>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <div style={{ fontSize: 44, fontWeight: 800, letterSpacing: -0.5 }}>
+            <div style={{ display: 'flex', fontSize: 44, fontWeight: 800, letterSpacing: -0.5 }}>
               <span style={{ color: '#FF9933' }}>Abhyas</span>
               <span style={{ color: '#4ADE80' }}>vaari</span>
             </div>
