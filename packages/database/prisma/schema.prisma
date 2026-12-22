@@ -1,0 +1,852 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// 1. AUTH & RBAC (keyed by Supabase Auth UUID, no FK to auth schema)
+// ==========================================
+
+model UserProfile {
+  id                String   @id @default(uuid()) @db.Uuid
+  email             String?  @unique
+  passwordHash      String?
+  fullName          String?
+  publicDisplayName String?
+  preferredLanguage String   @default("en")
+  avatarUrl         String?
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  deletedAt         DateTime?
+
+  userRoles               UserRole[]
+  bookmarks               Bookmark[]
+  mistakeNotebook         MistakeNotebook[]
+  studyStreaks            StudyStreak[]
+  examAttempts            ExamAttempt[]
+  notificationPreferences NotificationPreference?
+  notifications           Notification[]
+  questionReports         QuestionReport[]
+  supportTickets          SupportTicket[]
+
+  @@map("user_profiles")
+}
+
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  description String?
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  userRoles       UserRole[]
+  rolePermissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique // e.g., "questions:create", "exams:publish"
+  description String?
+  module      String
+  createdAt   DateTime @default(now())
+
+  rolePermissions RolePermission[]
+
+  @@map("permissions")
+}
+
+model UserRole {
+  userId    String   @db.Uuid
+  roleId    String   @db.Uuid
+  assignedAt DateTime @default(now())
+
+  user UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  roleId       String @db.Uuid
+  permissionId String @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+// ==========================================
+// 2. CATEGORIES & TAXONOMY
+// ==========================================
+
+model Category {
+  id           String   @id @default(uuid()) @db.Uuid
+  parentId     String?  @db.Uuid
+  slug         String   @unique
+  iconUrl      String?
+  displayOrder Int      @default(0)
+  isFeatured   Boolean  @default(false)
+  isEnabled    Boolean  @default(true)
+  accessType   String   @default("FREE")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  parent       Category?             @relation("CategoryTree", fields: [parentId], references: [id])
+  children     Category[]            @relation("CategoryTree")
+  translations CategoryTranslation[]
+  subjects     Subject[]
+  questions    Question[]
+  exams        Exam[]
+
+  @@index([parentId])
+  @@map("categories")
+}
+
+model CategoryTranslation {
+  id          String @id @default(uuid()) @db.Uuid
+  categoryId  String @db.Uuid
+  language    String
+  name        String
+  description String?
+
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([categoryId, language])
+  @@map("category_translations")
+}
+
+model Subject {
+  id         String   @id @default(uuid()) @db.Uuid
+  categoryId String?  @db.Uuid
+  slug       String   @unique
+  name       String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  category  Category?  @relation(fields: [categoryId], references: [id])
+  topics    Topic[]
+  questions Question[]
+
+  @@map("subjects")
+}
+
+model Topic {
+  id        String   @id @default(uuid()) @db.Uuid
+  subjectId String   @db.Uuid
+  slug      String
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  subject   Subject    @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  chapters  Chapter[]
+  questions Question[]
+
+  @@unique([subjectId, slug])
+  @@map("topics")
+}
+
+model Chapter {
+  id        String   @id @default(uuid()) @db.Uuid
+  topicId   String   @db.Uuid
+  slug      String
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  topic     Topic      @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  questions Question[]
+
+  @@unique([topicId, slug])
+  @@map("chapters")
+}
+
+model Tag {
+  id   String @id @default(uuid()) @db.Uuid
+  name String @unique
+
+  questionTags QuestionTag[]
+
+  @@map("tags")
+}
+
+// ==========================================
+// 3. QUESTION BANK (Versioned)
+// ==========================================
+
+model Question {
+  id               String   @id @default(uuid()) @db.Uuid
+  externalRefId    String?  @unique
+  categoryId       String?  @db.Uuid
+  subjectId        String?  @db.Uuid
+  topicId          String?  @db.Uuid
+  chapterId        String?  @db.Uuid
+  examType         String?
+  year             Int?
+  originalNumber   String?
+  questionType     String   @default("SINGLE_CORRECT")
+  difficulty       String   @default("MEDIUM")
+  defaultMarks     Decimal  @default(2.0) @db.Decimal(6, 2)
+  negativeMarks    Decimal  @default(0.5) @db.Decimal(6, 2)
+  source           String?
+  accessType       String   @default("FREE")
+  publicationStatus String  @default("DRAFT")
+  reviewStatus     String   @default("DRAFT")
+  currentVersion   Int      @default(1)
+  createdBy        String?  @db.Uuid
+  reviewedBy       String?  @db.Uuid
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  deletedAt        DateTime?
+
+  category       Category?         @relation(fields: [categoryId], references: [id])
+  subject        Subject?          @relation(fields: [subjectId], references: [id])
+  topic          Topic?            @relation(fields: [topicId], references: [id])
+  chapter        Chapter?          @relation(fields: [chapterId], references: [id])
+  versions       QuestionVersion[]
+  questionTags   QuestionTag[]
+  bookmarks      Bookmark[]
+  mistakeEntries MistakeNotebook[]
+  reports        QuestionReport[]
+
+  @@index([categoryId, subjectId, topicId])
+  @@index([publicationStatus, reviewStatus])
+  @@map("questions")
+}
+
+model QuestionVersion {
+  id            String   @id @default(uuid()) @db.Uuid
+  questionId    String   @db.Uuid
+  versionNumber Int
+  contentHash   String?
+  createdBy     String?  @db.Uuid
+  createdAt     DateTime @default(now())
+
+  question       Question                @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  translations   QuestionTranslation[]
+  options        QuestionOption[]
+  correctOptions QuestionCorrectOption[]
+  assets         QuestionAsset[]
+  examQuestions  ExamQuestion[]
+
+  @@unique([questionId, versionNumber])
+  @@index([contentHash])
+  @@map("question_versions")
+}
+
+model QuestionTranslation {
+  id                String  @id @default(uuid()) @db.Uuid
+  questionVersionId String  @db.Uuid
+  language          String
+  questionText      String
+  explanationText   String?
+
+  questionVersion QuestionVersion @relation(fields: [questionVersionId], references: [id], onDelete: Cascade)
+
+  @@unique([questionVersionId, language])
+  @@map("question_translations")
+}
+
+model QuestionOption {
+  id                String @id @default(uuid()) @db.Uuid
+  questionVersionId String @db.Uuid
+  optionKey         String // Language-independent stable ID: "A", "B", "C", "D", "E"
+  displayOrder      Int
+
+  questionVersion QuestionVersion     @relation(fields: [questionVersionId], references: [id], onDelete: Cascade)
+  translations    OptionTranslation[]
+
+  @@unique([questionVersionId, optionKey])
+  @@map("question_options")
+}
+
+model OptionTranslation {
+  id       String @id @default(uuid()) @db.Uuid
+  optionId String @db.Uuid
+  language String
+  text     String
+
+  option QuestionOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+
+  @@unique([optionId, language])
+  @@map("option_translations")
+}
+
+model QuestionCorrectOption {
+  id                String @id @default(uuid()) @db.Uuid
+  questionVersionId String @db.Uuid
+  optionKey         String
+
+  questionVersion QuestionVersion @relation(fields: [questionVersionId], references: [id], onDelete: Cascade)
+
+  @@unique([questionVersionId, optionKey])
+  @@map("question_correct_options")
+}
+
+model QuestionTag {
+  questionId String @db.Uuid
+  tagId      String @db.Uuid
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  tag      Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([questionId, tagId])
+  @@map("question_tags")
+}
+
+model QuestionAsset {
+  id                String @id @default(uuid()) @db.Uuid
+  questionVersionId String @db.Uuid
+  assetType         String // QUESTION_IMAGE | OPTION_IMAGE | EXPLANATION_IMAGE
+  optionKey         String?
+  storageKey        String
+
+  questionVersion QuestionVersion @relation(fields: [questionVersionId], references: [id], onDelete: Cascade)
+
+  @@map("question_assets")
+}
+
+// ==========================================
+// 4. EXAMS & ENGINE
+// ==========================================
+
+model Exam {
+  id               String   @id @default(uuid()) @db.Uuid
+  categoryId       String?  @db.Uuid
+  slug             String   @unique
+  mode             String   @default("STANDARD") // PRACTICE | STANDARD | DAILY_QUIZ | PREVIOUS_YEAR | MOCK_TEST | CUSTOM | REVISION
+  status           String   @default("DRAFT") // DRAFT | UNDER_REVIEW | APPROVED | PUBLISHED | CLOSED | ARCHIVED
+  durationSeconds  Int
+  totalQuestions   Int
+  maxMarks         Decimal  @db.Decimal(8, 2)
+  passingMarks     Decimal? @db.Decimal(8, 2)
+  maxAttempts      Int?
+  isFeatured       Boolean  @default(false)
+  accessType       String   @default("FREE")
+  currentVersion   Int      @default(1)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  category    Category?        @relation(fields: [categoryId], references: [id])
+  versions    ExamVersion[]
+  accessRules ExamAccessRule[]
+  schedules   ExamSchedule[]
+  attempts    ExamAttempt[]
+
+  @@index([status, mode])
+  @@map("exams")
+}
+
+model ExamVersion {
+  id            String   @id @default(uuid()) @db.Uuid
+  examId        String   @db.Uuid
+  versionNumber Int
+  title         String
+  description   String?
+  instructions  String?
+  configJson    Json     @default("{}")
+  createdAt     DateTime @default(now())
+
+  exam      Exam           @relation(fields: [examId], references: [id], onDelete: Cascade)
+  sections  ExamSection[]
+  questions ExamQuestion[]
+  attempts  ExamAttempt[]
+
+  @@unique([examId, versionNumber])
+  @@map("exam_versions")
+}
+
+model ExamSection {
+  id              String   @id @default(uuid()) @db.Uuid
+  examVersionId   String   @db.Uuid
+  title           String
+  displayOrder    Int
+  durationSeconds Int?
+  positiveMarks   Decimal? @db.Decimal(6, 2)
+  negativeMarks   Decimal? @db.Decimal(6, 2)
+
+  examVersion ExamVersion    @relation(fields: [examVersionId], references: [id], onDelete: Cascade)
+  questions   ExamQuestion[]
+
+  @@map("exam_sections")
+}
+
+model ExamQuestion {
+  id                String   @id @default(uuid()) @db.Uuid
+  examVersionId     String   @db.Uuid
+  sectionId         String?  @db.Uuid
+  questionVersionId String   @db.Uuid
+  displayOrder      Int
+  positiveMarks     Decimal? @db.Decimal(6, 2)
+  negativeMarks     Decimal? @db.Decimal(6, 2)
+
+  examVersion     ExamVersion     @relation(fields: [examVersionId], references: [id], onDelete: Cascade)
+  section         ExamSection?    @relation(fields: [sectionId], references: [id])
+  questionVersion QuestionVersion @relation(fields: [questionVersionId], references: [id])
+
+  @@unique([examVersionId, displayOrder])
+  @@map("exam_questions")
+}
+
+model ExamAccessRule {
+  id       String @id @default(uuid()) @db.Uuid
+  examId   String @db.Uuid
+  ruleType String
+  ruleJson Json   @default("{}")
+
+  exam Exam @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  @@map("exam_access_rules")
+}
+
+model ExamSchedule {
+  id          String    @id @default(uuid()) @db.Uuid
+  examId      String    @db.Uuid
+  availableFrom DateTime?
+  availableTo   DateTime?
+
+  exam Exam @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  @@map("exam_schedules")
+}
+
+model ExamAttempt {
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @db.Uuid
+  examId        String    @db.Uuid
+  examVersionId String    @db.Uuid
+  status        String    @default("CREATED")
+  startedAt     DateTime  @default(now())
+  expiresAt     DateTime?
+  submittedAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  user        UserProfile       @relation(fields: [userId], references: [id])
+  exam        Exam              @relation(fields: [examId], references: [id])
+  examVersion ExamVersion       @relation(fields: [examVersionId], references: [id])
+  questions   AttemptQuestion[]
+  answers     AttemptAnswer[]
+  events      AttemptEvent[]
+  results     Result[]
+
+  @@index([userId, examId])
+  @@index([status, expiresAt])
+  @@map("exam_attempts")
+}
+
+model AttemptQuestion {
+  id                String @id @default(uuid()) @db.Uuid
+  attemptId         String @db.Uuid
+  questionVersionId String @db.Uuid
+  displayOrder      Int
+  optionOrderJson   Json   @default("[]")
+
+  attempt ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@unique([attemptId, displayOrder])
+  @@map("attempt_questions")
+}
+
+model AttemptAnswer {
+  id                String   @id @default(uuid()) @db.Uuid
+  attemptId         String   @db.Uuid
+  questionVersionId String   @db.Uuid
+  selectedOptionKey String?
+  isMarkedForReview Boolean  @default(false)
+  sequenceNumber    Int      @default(0)
+  timeSpentSeconds  Int      @default(0)
+  updatedAt         DateTime @updatedAt
+
+  attempt ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@unique([attemptId, questionVersionId])
+  @@map("attempt_answers")
+}
+
+model AttemptEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  attemptId String   @db.Uuid
+  eventType String
+  payload   Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  attempt ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@index([attemptId])
+  @@map("attempt_events")
+}
+
+model Result {
+  id              String   @id @default(uuid()) @db.Uuid
+  attemptId       String   @unique @db.Uuid
+  score           Decimal  @db.Decimal(8, 2)
+  maxScore        Decimal  @db.Decimal(8, 2)
+  percentage      Decimal  @db.Decimal(5, 2)
+  accuracy        Decimal  @db.Decimal(5, 2)
+  correctCount    Int
+  incorrectCount  Int
+  unansweredCount Int
+  timeTakenSec    Int
+  rank            Int?
+  percentile      Decimal? @db.Decimal(5, 2)
+  createdAt       DateTime @default(now())
+
+  attempt        ExamAttempt     @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  versions       ResultVersion[]
+  subjectResults SubjectResult[]
+  topicResults   TopicResult[]
+
+  @@map("results")
+}
+
+model ResultVersion {
+  id            String   @id @default(uuid()) @db.Uuid
+  resultId      String   @db.Uuid
+  versionNumber Int
+  score         Decimal  @db.Decimal(8, 2)
+  reason        String?
+  createdAt     DateTime @default(now())
+
+  result Result @relation(fields: [resultId], references: [id], onDelete: Cascade)
+
+  @@map("result_versions")
+}
+
+model SubjectResult {
+  id        String  @id @default(uuid()) @db.Uuid
+  resultId  String  @db.Uuid
+  subjectId String  @db.Uuid
+  score     Decimal @db.Decimal(8, 2)
+  maxScore  Decimal @db.Decimal(8, 2)
+  correct   Int
+  incorrect Int
+
+  result Result @relation(fields: [resultId], references: [id], onDelete: Cascade)
+
+  @@map("subject_results")
+}
+
+model TopicResult {
+  id        String  @id @default(uuid()) @db.Uuid
+  resultId  String  @db.Uuid
+  topicId   String  @db.Uuid
+  score     Decimal @db.Decimal(8, 2)
+  maxScore  Decimal @db.Decimal(8, 2)
+  correct   Int
+  incorrect Int
+
+  result Result @relation(fields: [resultId], references: [id], onDelete: Cascade)
+
+  @@map("topic_results")
+}
+
+// ==========================================
+// 5. STUDENT FEATURES
+// ==========================================
+
+model Bookmark {
+  userId     String   @db.Uuid
+  questionId String   @db.Uuid
+  createdAt  DateTime @default(now())
+
+  user     UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question Question    @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@id([userId, questionId])
+  @@map("bookmarks")
+}
+
+model MistakeNotebook {
+  id             String    @id @default(uuid()) @db.Uuid
+  userId         String    @db.Uuid
+  questionId     String    @db.Uuid
+  incorrectCount Int       @default(1)
+  lastIncorrect  DateTime  @default(now())
+  lastCorrect    DateTime?
+  isMastered     Boolean   @default(false)
+
+  user     UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question Question    @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, questionId])
+  @@map("mistake_notebook")
+}
+
+model StudyStreak {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @db.Uuid
+  activityDate DateTime @db.Date
+  testsCount   Int      @default(1)
+
+  user UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, activityDate])
+  @@map("study_streaks")
+}
+
+// ==========================================
+// 6. EXCEL BULK IMPORT
+// ==========================================
+
+model ImportBatch {
+  id            String   @id @default(uuid()) @db.Uuid
+  fileName      String
+  uploadedBy    String   @db.Uuid
+  status        String   @default("PENDING")
+  totalRows     Int      @default(0)
+  validRows     Int      @default(0)
+  invalidRows   Int      @default(0)
+  duplicateRows Int      @default(0)
+  importedRows  Int      @default(0)
+  updatedRows   Int      @default(0)
+  durationMs    Int?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  rows   ImportRow[]
+  errors ImportError[]
+
+  @@map("import_batches")
+}
+
+model ImportRow {
+  id         String  @id @default(uuid()) @db.Uuid
+  batchId    String  @db.Uuid
+  rowNumber  Int
+  rawJson    Json
+  status     String
+  questionId String? @db.Uuid
+
+  batch ImportBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@index([batchId, rowNumber])
+  @@map("import_rows")
+}
+
+model ImportError {
+  id        String @id @default(uuid()) @db.Uuid
+  batchId   String @db.Uuid
+  rowNumber Int
+  field     String?
+  message   String
+
+  batch ImportBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@index([batchId])
+  @@map("import_errors")
+}
+
+model ImportMappingPreset {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  mappingJson Json
+  createdBy   String   @db.Uuid
+  createdAt   DateTime @default(now())
+
+  @@map("import_mapping_presets")
+}
+
+// ==========================================
+// 7. CONTENT, NOTIFICATIONS & CMS
+// ==========================================
+
+model MaterialFolder {
+  id        String   @id @default(uuid()) @db.Uuid
+  parentId  String?  @db.Uuid
+  name      String
+  createdAt DateTime @default(now())
+
+  parent    MaterialFolder?  @relation("FolderTree", fields: [parentId], references: [id])
+  children  MaterialFolder[] @relation("FolderTree")
+  materials StudyMaterial[]
+
+  @@map("material_folders")
+}
+
+model StudyMaterial {
+  id           String   @id @default(uuid()) @db.Uuid
+  folderId     String?  @db.Uuid
+  title        String
+  description  String?
+  materialType String   @default("PDF")
+  accessType   String   @default("FREE")
+  allowDownload Boolean @default(true)
+  isPublished  Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  folder   MaterialFolder?   @relation(fields: [folderId], references: [id])
+  versions MaterialVersion[]
+
+  @@map("study_materials")
+}
+
+model MaterialVersion {
+  id            String   @id @default(uuid()) @db.Uuid
+  materialId    String   @db.Uuid
+  versionNumber Int
+  storageKey    String
+  externalUrl   String?
+  createdAt     DateTime @default(now())
+
+  material StudyMaterial @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  @@map("material_versions")
+}
+
+model Notification {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  title     String
+  body      String
+  isRead    Boolean  @default(false)
+  linkUrl   String?
+  createdAt DateTime @default(now())
+
+  user UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model NotificationTemplate {
+  id      String @id @default(uuid()) @db.Uuid
+  code    String @unique
+  subject String
+  body    String
+
+  @@map("notification_templates")
+}
+
+model NotificationPreference {
+  userId       String  @id @db.Uuid
+  inAppEnabled Boolean @default(true)
+  emailEnabled Boolean @default(true)
+
+  user UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notification_preferences")
+}
+
+model NotificationDelivery {
+  id             String   @id @default(uuid()) @db.Uuid
+  notificationId String   @db.Uuid
+  channel        String
+  status         String
+  createdAt      DateTime @default(now())
+
+  @@map("notification_deliveries")
+}
+
+model Banner {
+  id           String    @id @default(uuid()) @db.Uuid
+  title        String
+  description  String?
+  imageUrl     String
+  linkUrl      String?
+  displayOrder Int       @default(0)
+  startsAt     DateTime?
+  endsAt       DateTime?
+  isVisible    Boolean   @default(true)
+
+  @@map("banners")
+}
+
+model Announcement {
+  id        String    @id @default(uuid()) @db.Uuid
+  title     String
+  body      String
+  priority  String    @default("NORMAL")
+  expiresAt DateTime?
+  linkUrl   String?
+  createdAt DateTime  @default(now())
+
+  @@map("announcements")
+}
+
+model HomepageSection {
+  id           String  @id @default(uuid()) @db.Uuid
+  sectionType  String
+  displayOrder Int     @default(0)
+  configJson   Json    @default("{}")
+  isEnabled    Boolean @default(true)
+
+  @@map("homepage_sections")
+}
+
+model CmsPage {
+  id        String   @id @default(uuid()) @db.Uuid
+  slug      String   @unique
+  title     String
+  content   String
+  updatedAt DateTime @updatedAt
+
+  @@map("cms_pages")
+}
+
+model SystemSetting {
+  key       String   @id
+  valueJson Json
+  updatedAt DateTime @updatedAt
+
+  @@map("system_settings")
+}
+
+// ==========================================
+// 8. GOVERNANCE & AUDIT
+// ==========================================
+
+model QuestionReport {
+  id         String   @id @default(uuid()) @db.Uuid
+  questionId String   @db.Uuid
+  userId     String   @db.Uuid
+  reason     String
+  status     String   @default("OPEN")
+  createdAt  DateTime @default(now())
+
+  question Question    @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  user     UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("question_reports")
+}
+
+model SupportTicket {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  subject   String
+  message   String
+  status    String   @default("OPEN")
+  createdAt DateTime @default(now())
+
+  user UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("support_tickets")
+}
+
+model AuditLog {
+  id            String   @id @default(uuid()) @db.Uuid
+  actorId       String?  @db.Uuid
+  action        String
+  resourceType  String
+  resourceId    String?
+  beforeJson    Json?
+  afterJson     Json?
+  correlationId String?
+  createdAt     DateTime @default(now())
+
+  @@index([resourceType, resourceId])
+  @@index([actorId])
+  @@map("audit_logs")
+}

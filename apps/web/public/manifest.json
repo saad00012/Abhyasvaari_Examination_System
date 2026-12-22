@@ -1,0 +1,21 @@
+{
+  "name": "Abhyasvaari — अभ्यासाची वारी, यशाच्या दारी",
+  "short_name": "Abhyasvaari",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#000080",
+  "description": "Abhyasvaari (अभ्यासाची वारी, यशाच्या दारी): Competitive exam preparation platform for MPSC, SSC, Railway, Banking, and Police Bharti mock tests, previous year papers, and study notes.",
+  "icons": [
+    {
+      "src": "/abhyasvaari-mark.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/icon",
+      "sizes": "32x32",
+      "type": "image/png"
+    }
+  ]
+}
